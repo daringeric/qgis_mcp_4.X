@@ -56,19 +56,50 @@ class QgisMCPServer:
         if self.socket:
             self.socket.close()
             self.socket = None
-    
+
+    def _peer_has_closed(self):
+        """Best-effort check for a peer that has already closed the socket.
+
+        Peeks a single byte without consuming it. A readable socket that
+        yields zero bytes has received the peer's FIN (the connection is
+        dead); ``BlockingIOError`` means nothing is pending and the socket is
+        still usable. Any other error is treated as dead. Detecting this
+        *before* sending lets a stale connection be replaced first, so even a
+        mutating command is delivered exactly once on a fresh socket rather
+        than failing or being unsafely replayed.
+        """
+        if not self.socket:
+            return True
+        try:
+            self.socket.setblocking(False)
+            try:
+                return self.socket.recv(1, socket.MSG_PEEK) == b''
+            except BlockingIOError:
+                return False
+            except Exception:
+                return True
+            finally:
+                try:
+                    self.socket.setblocking(True)
+                except Exception:
+                    pass
+        except Exception:
+            return True
+
     def send_command(self, command_type, params=None):
         """Send a command to the server and get the response.
 
         Reconnects and retries once if the cached socket has gone stale (for
-        example, the QGIS plugin's server was stopped and started again). A
-        dead peer is only detected when we actually try to use the socket, so
-        the retry lives here rather than in a separate liveness probe.
+        example, the QGIS plugin's server was stopped and started again).
 
-        Retrying is only safe when the command can't have been executed twice:
-        either the send never completed (so QGIS never saw it) or the command
-        has no side effects. A mutating command that failed *after* its bytes
-        went out is not replayed, since QGIS may already have run it.
+        A dead peer is caught two ways: proactively, by peeking the socket
+        before sending (so the connection is replaced *before* any bytes go
+        out — safe even for mutating commands), and reactively, if the socket
+        dies mid-request. In the reactive case, retrying is only safe when the
+        command can't have been executed twice: either the send never
+        completed (so QGIS never saw it) or the command has no side effects. A
+        mutating command that failed *after* its bytes went out is not
+        replayed, since QGIS may already have run it.
         """
         command = {
             "type": command_type,
@@ -79,6 +110,14 @@ class QgisMCPServer:
         # interleave their requests/replies on the shared socket.
         with self._lock:
             for attempt in range(2):
+                # Proactively drop a socket the peer has already closed (e.g.
+                # QGIS was restarted) so we reconnect *before* sending. This
+                # heals even mutating commands, since they're then delivered
+                # exactly once on a known-good socket.
+                if self.socket and self._peer_has_closed():
+                    logger.info("Cached QGIS connection was closed by the peer; reconnecting before send")
+                    self.disconnect()
+
                 if not self.socket and not self.connect():
                     return None
 

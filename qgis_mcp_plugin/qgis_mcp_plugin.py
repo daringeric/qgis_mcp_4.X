@@ -17,7 +17,14 @@ from qgis.core import (
     QgsVectorLayer,
 )
 from qgis.PyQt.QtCore import QObject, pyqtSignal, QTimer, Qt, QSize
-from qgis.PyQt.QtWidgets import QAction, QDockWidget, QVBoxLayout, QLabel, QPushButton, QSpinBox, QWidget
+from qgis.PyQt.QtWidgets import QDockWidget, QVBoxLayout, QLabel, QPushButton, QSpinBox, QWidget
+# QAction moved from QtWidgets to QtGui in Qt6. QGIS's qgis.PyQt shim re-exports
+# it under QtWidgets for backward compatibility, but import defensively so the
+# plugin loads on either Qt binding regardless of that back-patching.
+try:
+    from qgis.PyQt.QtWidgets import QAction  # Qt5, or Qt6 via the QGIS shim
+except ImportError:
+    from qgis.PyQt.QtGui import QAction      # Qt6 native location
 from qgis.PyQt.QtGui import QIcon, QColor
 from qgis.utils import active_plugins
 

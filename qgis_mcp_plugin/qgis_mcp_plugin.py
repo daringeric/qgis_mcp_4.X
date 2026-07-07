@@ -109,8 +109,8 @@ class QgisMCPServer(QObject):
                                 response = self.execute_command(command)
                                 response_json = json.dumps(response)
                                 self.client.sendall(response_json.encode('utf-8'))
-                            except json.JSONDecodeError:
-                                # Incomplete data, keep in buffer
+                            except (json.JSONDecodeError, UnicodeDecodeError):
+                                # Incomplete data (or a multibyte char split across recv boundaries), keep in buffer
                                 pass
                         else:
                             # Connection closed by client

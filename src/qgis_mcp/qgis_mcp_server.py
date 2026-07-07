@@ -64,8 +64,8 @@ class QgisMCPServer:
                 try:
                     json.loads(response_data.decode('utf-8'))
                     break  # Valid JSON, we have the full message
-                except json.JSONDecodeError:
-                    continue  # Keep receiving
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    continue  # Incomplete message (or a multibyte char split across recv boundaries) — keep receiving
             
             # Parse and return the response
             return json.loads(response_data.decode('utf-8'))
@@ -85,7 +85,7 @@ def get_qgis_connection():
         # Test if the connection is still alive with a simple ping
         try:
             # Just try to send a small message to check if the socket is still connected
-            _qgis_connection.sock.sendall(b'')
+            _qgis_connection.socket.sendall(b'')
             return _qgis_connection
         except Exception as e:
             # Connection is dead, close it and create a new one

@@ -46,29 +46,41 @@ Otherwise installation instructions are on their website: [Install uv](https://d
 
 **⚠️ Do not proceed before installing UV**
 
-### Download code
+### 1. Get the code
 
-Download this repo to your computer. You can clone it with:
+Clone this fork and enter the folder:
 
 ```bash
 git clone git@github.com:daringeric/qgis_mcp_4.X.git
+cd qgis_mcp_4.X
 ```
 
-### QGIS plugin
+### 2. Install the QGIS plugin
 
-You need to copy the folder [qgis_mcp_plugin](/qgis_mcp_plugin/) and its content on your QGIS profile plugins folder.
+The plugin lives in the [`qgis_mcp_plugin`](/qgis_mcp_plugin/) folder. It has to end up inside your QGIS profile's `python/plugins` directory.
 
-You can get your profile folder in QGIS going to menu `Settings` -> `User profiles` -> `Open active profile folder` Then, go to `Python/plugins` and paste the folder `qgis_mcp_plugin`.
+The easiest way to find that directory is from QGIS itself: `Settings` -> `User Profiles` -> `Open Active Profile Folder`, then open `python/plugins`. For the default profile it is usually:
 
-> The profile folder is version-specific: **QGIS 4.x** uses `QGIS4`, **QGIS 3.x** uses `QGIS3`. Use the one matching your install (or just use `Settings` -> `User profiles` -> `Open active profile folder`).
+| OS | QGIS 4.x | QGIS 3.x |
+|----|----------|----------|
+| macOS | `~/Library/Application Support/QGIS/QGIS4/profiles/default/python/plugins` | same, with `QGIS3` |
+| Windows | `%APPDATA%\QGIS\QGIS4\profiles\default\python\plugins` | same, with `QGIS3` |
+| Linux | `~/.local/share/QGIS/QGIS4/profiles/default/python/plugins` | same, with `QGIS3` |
 
-> On a Windows machine the plugins folder is usually located at: `C:\Users\USER\AppData\Roaming\QGIS\QGIS4\profiles\default\python\plugins` (QGIS 4.x) or `...\QGIS3\...` (QGIS 3.x)
+**Option A — copy** (simplest): copy the whole `qgis_mcp_plugin` folder into that `plugins` directory.
 
-and on MacOS: `~/Library/Application\ Support/QGIS/QGIS4/profiles/default/python/plugins` (QGIS 4.x) or `.../QGIS3/...` (QGIS 3.x)
+**Option B — symlink** (recommended if you're working on the fork, so `git pull` updates the installed plugin in place). From the repo root:
 
- Then close QGIS and open it again. Go to the menu option `Plugins` > `Installing and Managing Plugins`, select the `All` tab and search for "QGIS MCP", then mark the QGIS MCP checkbox.
+```bash
+# macOS / Linux — change QGIS4 to QGIS3 if you're on QGIS 3.x, and the base path per the table above
+ln -s "$(pwd)/qgis_mcp_plugin" "$HOME/Library/Application Support/QGIS/QGIS4/profiles/default/python/plugins/qgis_mcp_plugin"
+```
 
-### Claude for Desktop Integration
+Then **restart QGIS** and enable the plugin: `Plugins` -> `Manage and Install Plugins…` -> `Installed` tab -> search for "QGIS MCP" -> tick its checkbox.
+
+> **QGIS 4.x note:** the plugin only appears because its `metadata.txt` declares `supportsQt6=True` and `qgisMaximumVersion=4.99`. If it shows as incompatible, make sure you installed the whole `qgis_mcp_plugin` folder (with `metadata.txt`) and fully restarted QGIS.
+
+### 3. Configure Claude for Desktop
 
 Go to `Claude` > `Settings` > `Developer` > `Edit Config` > `claude_desktop_config.json` to include the following:
 
@@ -81,7 +93,7 @@ Go to `Claude` > `Settings` > `Developer` > `Edit Config` > `claude_desktop_conf
             "command": "uv",
             "args": [
                 "--directory",
-                "/ABSOLUTE/PATH/TO/PARENT/REPO/FOLDER/qgis_mcp_4.X/src/qgis_mcp",
+                "/ABSOLUTE/PATH/TO/qgis_mcp_4.X/src/qgis_mcp",
                 "run",
                 "qgis_mcp_server.py"
             ]
@@ -90,6 +102,8 @@ Go to `Claude` > `Settings` > `Developer` > `Edit Config` > `claude_desktop_conf
     }
 }
 ```
+
+Replace `/ABSOLUTE/PATH/TO/qgis_mcp_4.X` with the real path where you cloned the repo, then **fully quit and reopen Claude Desktop** so it picks up the new server.
 
 ## Usage
 

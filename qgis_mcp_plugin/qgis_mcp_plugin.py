@@ -28,6 +28,16 @@ except ImportError:
 from qgis.PyQt.QtGui import QIcon, QColor
 from qgis.utils import active_plugins
 
+# Qt6 exposes only the scoped enum (Qt.DockWidgetArea.RightDockWidgetArea);
+# PyQt5 before 5.11 exposes only the unscoped Qt.RightDockWidgetArea (5.15,
+# shipped with QGIS 3.40, supports both). Resolve whichever the running Qt
+# provides so the dock opens on both Qt5 and Qt6.
+try:
+    RIGHT_DOCK_WIDGET_AREA = Qt.DockWidgetArea.RightDockWidgetArea
+except AttributeError:
+    RIGHT_DOCK_WIDGET_AREA = Qt.RightDockWidgetArea
+
+
 class QgisMCPServer(QObject):
     """Server class to handle socket connections and execute QGIS commands"""
     
@@ -632,7 +642,7 @@ class QgisMCPPlugin:
             # Create dock widget if it doesn't exist
             if not self.dock_widget:
                 self.dock_widget = QgisMCPDockWidget(self.iface)
-                self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.dock_widget)
+                self.iface.addDockWidget(RIGHT_DOCK_WIDGET_AREA, self.dock_widget)
                 # Connect close event
                 self.dock_widget.closed.connect(self.dock_closed)
             else:

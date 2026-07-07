@@ -15,6 +15,22 @@ logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("QgisMCPServer")
 
+# Commands with no side effects on the QGIS project. These are safe to replay
+# on a fresh socket even if a previous attempt may have already run, so they can
+# be retried after any failure. Mutating commands are only retried when we know
+# they never reached QGIS (the send itself failed), to avoid duplicating a
+# non-idempotent operation such as create_new_project or execute_code.
+_IDEMPOTENT_COMMANDS = {
+    "ping",
+    "get_qgis_info",
+    "get_project_info",
+    "get_layers",
+    "get_layer_features",
+    "zoom_to_layer",
+    "render_map",
+}
+
+
 class QgisMCPServer:
     def __init__(self, host='localhost', port=9876):
         self.host = host
@@ -48,6 +64,11 @@ class QgisMCPServer:
         example, the QGIS plugin's server was stopped and started again). A
         dead peer is only detected when we actually try to use the socket, so
         the retry lives here rather than in a separate liveness probe.
+
+        Retrying is only safe when the command can't have been executed twice:
+        either the send never completed (so QGIS never saw it) or the command
+        has no side effects. A mutating command that failed *after* its bytes
+        went out is not replayed, since QGIS may already have run it.
         """
         command = {
             "type": command_type,
@@ -61,9 +82,11 @@ class QgisMCPServer:
                 if not self.socket and not self.connect():
                     return None
 
+                sent = False
                 try:
                     # Send the command
                     self.socket.sendall(json.dumps(command).encode('utf-8'))
+                    sent = True
 
                     # Receive the response
                     response_data = b''
@@ -85,10 +108,19 @@ class QgisMCPServer:
                     return json.loads(response_data.decode('utf-8'))
 
                 except Exception as e:
-                    # The socket is almost certainly dead; drop it so the next
-                    # attempt reconnects to a freshly (re)started QGIS server.
+                    # The socket is almost certainly dead; drop it so a retry
+                    # reconnects to a freshly (re)started QGIS server.
                     logger.warning(f"Command '{command_type}' failed (attempt {attempt + 1}): {str(e)}")
                     self.disconnect()
+
+                    # Only retry when replaying the command is safe: it never
+                    # reached QGIS (send failed), or it has no side effects.
+                    # Otherwise a mid-response failure could duplicate a
+                    # non-idempotent operation, so surface the failure instead.
+                    safe_to_retry = (not sent) or (command_type in _IDEMPOTENT_COMMANDS)
+                    if attempt == 0 and safe_to_retry:
+                        continue
+                    return None
 
         return None
 

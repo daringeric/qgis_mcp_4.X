@@ -37,65 +37,65 @@ class QgisMCPServer:
             self.socket = None
     
     def send_command(self, command_type, params=None):
-        """Send a command to the server and get the response"""
-        if not self.socket:
-            print("Not connected to server")
-            return None
-        
-        # Create command
+        """Send a command to the server and get the response.
+
+        Reconnects and retries once if the cached socket has gone stale (for
+        example, the QGIS plugin's server was stopped and started again). A
+        dead peer is only detected when we actually try to use the socket, so
+        the retry lives here rather than in a separate liveness probe.
+        """
         command = {
             "type": command_type,
             "params": params or {}
         }
-        
-        try:
-            # Send the command
-            self.socket.sendall(json.dumps(command).encode('utf-8'))
-            
-            # Receive the response
-            response_data = b''
-            while True:
-                chunk = self.socket.recv(4096)
-                if not chunk:
-                    break
-                response_data += chunk
-                
-                # Try to decode as JSON to see if it's complete
-                try:
-                    json.loads(response_data.decode('utf-8'))
-                    break  # Valid JSON, we have the full message
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    continue  # Incomplete message (or a multibyte char split across recv boundaries) — keep receiving
-            
-            # Parse and return the response
-            return json.loads(response_data.decode('utf-8'))
-            
-        except Exception as e:
-            print(f"Error sending command: {str(e)}")
-            return None
+
+        for attempt in range(2):
+            if not self.socket and not self.connect():
+                return None
+
+            try:
+                # Send the command
+                self.socket.sendall(json.dumps(command).encode('utf-8'))
+
+                # Receive the response
+                response_data = b''
+                while True:
+                    chunk = self.socket.recv(4096)
+                    if not chunk:
+                        # Peer closed the socket before a complete reply arrived.
+                        raise ConnectionError("Connection closed by QGIS before a full response")
+                    response_data += chunk
+
+                    # Try to decode as JSON to see if it's complete
+                    try:
+                        json.loads(response_data.decode('utf-8'))
+                        break  # Valid JSON, we have the full message
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        continue  # Incomplete message (or a multibyte char split across recv boundaries) — keep receiving
+
+                # Parse and return the response
+                return json.loads(response_data.decode('utf-8'))
+
+            except Exception as e:
+                # The socket is almost certainly dead; drop it so the next
+                # attempt reconnects to a freshly (re)started QGIS server.
+                logger.warning(f"Command '{command_type}' failed (attempt {attempt + 1}): {str(e)}")
+                self.disconnect()
+
+        return None
 
 _qgis_connection = None
 
 def get_qgis_connection():
-    """Get or create a persistent Qgis connection"""
+    """Get or create a persistent Qgis connection.
+
+    Staleness is not probed here — a zero-byte send can't detect a peer that
+    has closed the socket. Instead, ``QgisMCPServer.send_command`` reconnects
+    and retries when an actual command fails, so a cached-but-dead connection
+    heals on its next use.
+    """
     global _qgis_connection
-    
-    # If we have an existing connection, check if it's still valid
-    if _qgis_connection is not None:
-        # Test if the connection is still alive with a simple ping
-        try:
-            # Just try to send a small message to check if the socket is still connected
-            _qgis_connection.socket.sendall(b'')
-            return _qgis_connection
-        except Exception as e:
-            # Connection is dead, close it and create a new one
-            logger.warning(f"Existing connection is no longer valid: {str(e)}")
-            try:
-                _qgis_connection.disconnect()
-            except Exception:
-                pass
-            _qgis_connection = None
-    
+
     # Create a new connection if needed
     if _qgis_connection is None:
         _qgis_connection = QgisMCPServer(host="localhost", port=9876)

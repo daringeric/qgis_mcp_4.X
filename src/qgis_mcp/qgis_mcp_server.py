@@ -4,6 +4,7 @@ QGIS MCP Client - Simple client to connect to the QGIS MCP server
 """
 
 import logging
+import threading
 from contextlib import asynccontextmanager
 import socket
 import json
@@ -14,12 +15,32 @@ logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("QgisMCPServer")
 
+# Commands with no side effects on the QGIS project. These are safe to replay
+# on a fresh socket even if a previous attempt may have already run, so they can
+# be retried after any failure. Mutating commands are only retried when we know
+# they never reached QGIS (the send itself failed), to avoid duplicating a
+# non-idempotent operation such as create_new_project or execute_code.
+_IDEMPOTENT_COMMANDS = {
+    "ping",
+    "get_qgis_info",
+    "get_project_info",
+    "get_layers",
+    "get_layer_features",
+    "zoom_to_layer",
+    "render_map",
+}
+
+
 class QgisMCPServer:
     def __init__(self, host='localhost', port=9876):
         self.host = host
         self.port = port
         self.socket = None
-    
+        # FastMCP dispatches sync tool calls on a thread pool, so several
+        # commands can hit this shared connection at once. Serialize each
+        # send/receive round-trip so requests and replies never interleave.
+        self._lock = threading.Lock()
+
     def connect(self):
         """Connect to the QGIS MCP server"""
         try:
@@ -35,67 +56,125 @@ class QgisMCPServer:
         if self.socket:
             self.socket.close()
             self.socket = None
-    
-    def send_command(self, command_type, params=None):
-        """Send a command to the server and get the response"""
+
+    def _peer_has_closed(self):
+        """Best-effort check for a peer that has already closed the socket.
+
+        Peeks a single byte without consuming it. A readable socket that
+        yields zero bytes has received the peer's FIN (the connection is
+        dead); ``BlockingIOError`` means nothing is pending and the socket is
+        still usable. Any other error is treated as dead. Detecting this
+        *before* sending lets a stale connection be replaced first, so even a
+        mutating command is delivered exactly once on a fresh socket rather
+        than failing or being unsafely replayed.
+        """
         if not self.socket:
-            print("Not connected to server")
-            return None
-        
-        # Create command
+            return True
+        try:
+            self.socket.setblocking(False)
+            try:
+                return self.socket.recv(1, socket.MSG_PEEK) == b''
+            except BlockingIOError:
+                return False
+            except Exception:
+                return True
+            finally:
+                try:
+                    self.socket.setblocking(True)
+                except Exception:
+                    pass
+        except Exception:
+            return True
+
+    def send_command(self, command_type, params=None):
+        """Send a command to the server and get the response.
+
+        Reconnects and retries once if the cached socket has gone stale (for
+        example, the QGIS plugin's server was stopped and started again).
+
+        A dead peer is caught two ways: proactively, by peeking the socket
+        before sending (so the connection is replaced *before* any bytes go
+        out — safe even for mutating commands), and reactively, if the socket
+        dies mid-request. In the reactive case, retrying is only safe when the
+        command can't have been executed twice: either the send never
+        completed (so QGIS never saw it) or the command has no side effects. A
+        mutating command that failed *after* its bytes went out is not
+        replayed, since QGIS may already have run it.
+        """
         command = {
             "type": command_type,
             "params": params or {}
         }
-        
-        try:
-            # Send the command
-            self.socket.sendall(json.dumps(command).encode('utf-8'))
-            
-            # Receive the response
-            response_data = b''
-            while True:
-                chunk = self.socket.recv(4096)
-                if not chunk:
-                    break
-                response_data += chunk
-                
-                # Try to decode as JSON to see if it's complete
+
+        # Hold the lock for the full round-trip so concurrent tool calls can't
+        # interleave their requests/replies on the shared socket.
+        with self._lock:
+            for attempt in range(2):
+                # Proactively drop a socket the peer has already closed (e.g.
+                # QGIS was restarted) so we reconnect *before* sending. This
+                # heals even mutating commands, since they're then delivered
+                # exactly once on a known-good socket.
+                if self.socket and self._peer_has_closed():
+                    logger.info("Cached QGIS connection was closed by the peer; reconnecting before send")
+                    self.disconnect()
+
+                if not self.socket and not self.connect():
+                    return None
+
+                sent = False
                 try:
-                    json.loads(response_data.decode('utf-8'))
-                    break  # Valid JSON, we have the full message
-                except json.JSONDecodeError:
-                    continue  # Keep receiving
-            
-            # Parse and return the response
-            return json.loads(response_data.decode('utf-8'))
-            
-        except Exception as e:
-            print(f"Error sending command: {str(e)}")
-            return None
+                    # Send the command
+                    self.socket.sendall(json.dumps(command).encode('utf-8'))
+                    sent = True
+
+                    # Receive the response
+                    response_data = b''
+                    while True:
+                        chunk = self.socket.recv(4096)
+                        if not chunk:
+                            # Peer closed the socket before a complete reply arrived.
+                            raise ConnectionError("Connection closed by QGIS before a full response")
+                        response_data += chunk
+
+                        # Try to decode as JSON to see if it's complete
+                        try:
+                            json.loads(response_data.decode('utf-8'))
+                            break  # Valid JSON, we have the full message
+                        except (json.JSONDecodeError, UnicodeDecodeError):
+                            continue  # Incomplete message (or a multibyte char split across recv boundaries) — keep receiving
+
+                    # Parse and return the response
+                    return json.loads(response_data.decode('utf-8'))
+
+                except Exception as e:
+                    # The socket is almost certainly dead; drop it so a retry
+                    # reconnects to a freshly (re)started QGIS server.
+                    logger.warning(f"Command '{command_type}' failed (attempt {attempt + 1}): {str(e)}")
+                    self.disconnect()
+
+                    # Only retry when replaying the command is safe: it never
+                    # reached QGIS (send failed), or it has no side effects.
+                    # Otherwise a mid-response failure could duplicate a
+                    # non-idempotent operation, so surface the failure instead.
+                    safe_to_retry = (not sent) or (command_type in _IDEMPOTENT_COMMANDS)
+                    if attempt == 0 and safe_to_retry:
+                        continue
+                    return None
+
+        return None
 
 _qgis_connection = None
 
 def get_qgis_connection():
-    """Get or create a persistent Qgis connection"""
+    """Get or create a persistent Qgis connection.
+
+    Staleness is not probed here — a zero-byte send can't detect a peer that
+    has closed the socket. Instead, ``QgisMCPServer.send_command`` reconnects
+    and retries when an actual command fails, so a cached-but-dead connection
+    heals on its next use.
+    """
     global _qgis_connection
-    
-    # If we have an existing connection, check if it's still valid
-    if _qgis_connection is not None:
-        # Test if the connection is still alive with a simple ping
-        try:
-            # Just try to send a small message to check if the socket is still connected
-            _qgis_connection.sock.sendall(b'')
-            return _qgis_connection
-        except Exception as e:
-            # Connection is dead, close it and create a new one
-            logger.warning(f"Existing connection is no longer valid: {str(e)}")
-            try:
-                _qgis_connection.disconnect()
-            except Exception:
-                pass
-            _qgis_connection = None
-    
+
     # Create a new connection if needed
     if _qgis_connection is None:
         _qgis_connection = QgisMCPServer(host="localhost", port=9876)

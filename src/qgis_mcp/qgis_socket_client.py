@@ -58,8 +58,8 @@ class QgisMCPClient:
                 try:
                     json.loads(response_data.decode('utf-8'))
                     break  # Valid JSON, we have the full message
-                except json.JSONDecodeError:
-                    continue  # Keep receiving
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    continue  # Incomplete message (or a multibyte char split across recv boundaries) — keep receiving
             
             # Parse and return the response
             return json.loads(response_data.decode('utf-8'))

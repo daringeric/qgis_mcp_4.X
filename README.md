@@ -81,7 +81,7 @@ Go to `Claude` > `Settings` > `Developer` > `Edit Config` > `claude_desktop_conf
             "command": "uv",
             "args": [
                 "--directory",
-                "/ABSOLUTE/PATH/TO/PARENT/REPO/FOLDER/qgis_mcp/src/qgis_mcp",
+                "/ABSOLUTE/PATH/TO/PARENT/REPO/FOLDER/qgis_mcp_4.X/src/qgis_mcp",
                 "run",
                 "qgis_mcp_server.py"
             ]

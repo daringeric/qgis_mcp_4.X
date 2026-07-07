@@ -4,8 +4,18 @@ import sys
 import json
 import socket
 import traceback
-from qgis.core import *
-from qgis.gui import *
+from qgis.core import (
+    Qgis,
+    QgsApplication,
+    QgsCoordinateReferenceSystem,
+    QgsMapLayer,
+    QgsMapRendererParallelJob,
+    QgsMapSettings,
+    QgsMessageLog,
+    QgsProject,
+    QgsRasterLayer,
+    QgsVectorLayer,
+)
 from qgis.PyQt.QtCore import QObject, pyqtSignal, QTimer, Qt, QSize
 from qgis.PyQt.QtWidgets import QAction, QDockWidget, QVBoxLayout, QLabel, QPushButton, QSpinBox, QWidget
 from qgis.PyQt.QtGui import QIcon, QColor
@@ -44,7 +54,7 @@ class QgisMCPServer(QObject):
             QgsMessageLog.logMessage(f"QGIS MCP server started on {self.host}:{self.port}", "QGIS MCP")
             return True
         except Exception as e:
-            QgsMessageLog.logMessage(f"Failed to start server: {str(e)}", "QGIS MCP", Qgis.Critical)
+            QgsMessageLog.logMessage(f"Failed to start server: {str(e)}", "QGIS MCP", Qgis.MessageLevel.Critical)
             self.stop()
             return False
             
@@ -80,7 +90,7 @@ class QgisMCPServer(QObject):
                 except BlockingIOError:
                     pass  # No connection waiting
                 except Exception as e:
-                    QgsMessageLog.logMessage(f"Error accepting connection: {str(e)}", "QGIS MCP", Qgis.Warning)
+                    QgsMessageLog.logMessage(f"Error accepting connection: {str(e)}", "QGIS MCP", Qgis.MessageLevel.Warning)
                 
             # Process existing connection
             if self.client:
@@ -111,20 +121,20 @@ class QgisMCPServer(QObject):
                     except BlockingIOError:
                         pass  # No data available
                     except Exception as e:
-                        QgsMessageLog.logMessage(f"Error receiving data: {str(e)}", "QGIS MCP", Qgis.Warning)
+                        QgsMessageLog.logMessage(f"Error receiving data: {str(e)}", "QGIS MCP", Qgis.MessageLevel.Warning)
                         self.client.close()
                         self.client = None
                         self.buffer = b''
                         
                 except Exception as e:
-                    QgsMessageLog.logMessage(f"Error with client: {str(e)}", "QGIS MCP", Qgis.Warning)
+                    QgsMessageLog.logMessage(f"Error with client: {str(e)}", "QGIS MCP", Qgis.MessageLevel.Warning)
                     if self.client:
                         self.client.close()
                         self.client = None
                     self.buffer = b''
                     
         except Exception as e:
-            QgsMessageLog.logMessage(f"Server error: {str(e)}", "QGIS MCP", Qgis.Critical)
+            QgsMessageLog.logMessage(f"Server error: {str(e)}", "QGIS MCP", Qgis.MessageLevel.Critical)
 
     def execute_command(self, command):
         """Execute a command"""
@@ -158,14 +168,14 @@ class QgisMCPServer(QObject):
                     QgsMessageLog.logMessage(f"Handler execution complete", "QGIS MCP")
                     return {"status": "success", "result": result}
                 except Exception as e:
-                    QgsMessageLog.logMessage(f"Error in handler: {str(e)}", "QGIS MCP", Qgis.Critical)
+                    QgsMessageLog.logMessage(f"Error in handler: {str(e)}", "QGIS MCP", Qgis.MessageLevel.Critical)
                     traceback.print_exc()
                     return {"status": "error", "message": str(e)}
             else:
                 return {"status": "error", "message": f"Unknown command type: {cmd_type}"}
                 
         except Exception as e:
-            QgsMessageLog.logMessage(f"Error executing command: {str(e)}", "QGIS MCP", Qgis.Critical)
+            QgsMessageLog.logMessage(f"Error executing command: {str(e)}", "QGIS MCP", Qgis.MessageLevel.Critical)
             traceback.print_exc()
             return {"status": "error", "message": str(e)}
     
@@ -213,9 +223,9 @@ class QgisMCPServer(QObject):
     
     def _get_layer_type(self, layer):
         """Helper to get layer type as string"""
-        if layer.type() == QgsMapLayer.VectorLayer:
+        if layer.type() == QgsMapLayer.LayerType.VectorLayer:
             return f"vector_{layer.geometryType()}"
-        elif layer.type() == QgsMapLayer.RasterLayer:
+        elif layer.type() == QgsMapLayer.LayerType.RasterLayer:
             return "raster"
         else:
             return str(layer.type())
@@ -332,12 +342,12 @@ class QgisMCPServer(QObject):
             }
             
             # Add type-specific information
-            if layer.type() == QgsMapLayer.VectorLayer:
+            if layer.type() == QgsMapLayer.LayerType.VectorLayer:
                 layer_info.update({
                     "feature_count": layer.featureCount(),
                     "geometry_type": layer.geometryType()
                 })
-            elif layer.type() == QgsMapLayer.RasterLayer:
+            elif layer.type() == QgsMapLayer.LayerType.RasterLayer:
                 layer_info.update({
                     "width": layer.width(),
                     "height": layer.height()
@@ -376,7 +386,7 @@ class QgisMCPServer(QObject):
         if layer_id in project.mapLayers():
             layer = project.mapLayer(layer_id)
             
-            if layer.type() != QgsMapLayer.VectorLayer:
+            if layer.type() != QgsMapLayer.LayerType.VectorLayer:
                 raise Exception(f"Layer is not a vector layer: {layer_id}")
             
             features = []
@@ -615,7 +625,7 @@ class QgisMCPPlugin:
             # Create dock widget if it doesn't exist
             if not self.dock_widget:
                 self.dock_widget = QgisMCPDockWidget(self.iface)
-                self.iface.addDockWidget(Qt.RightDockWidgetArea, self.dock_widget)
+                self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.dock_widget)
                 # Connect close event
                 self.dock_widget.closed.connect(self.dock_closed)
             else:

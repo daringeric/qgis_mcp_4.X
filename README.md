@@ -4,6 +4,8 @@ QGISMCP connects [QGIS](https://qgis.org/) to [Claude AI](https://claude.ai/chat
 
 This project is strongly based on the [BlenderMCP](https://github.com/ahujasid/blender-mcp/tree/main) project by [Siddharth Ahuja](https://x.com/sidahuj)
 
+> **This fork** ([daringeric/qgis_mcp_4.X](https://github.com/daringeric/qgis_mcp_4.X)) adds **QGIS 4.x / Qt6 compatibility** on top of the [upstream project](https://github.com/jjsantos01/qgis_mcp) by [jjsantos01](https://github.com/jjsantos01). The plugin now runs on both **QGIS 3.40 LTR (Qt5)** and **QGIS 4.x (Qt6)** from a single codebase (verified on QGIS 4.2.0).
+
 ## Features
 
 - **Two-way communication**: Connect Claude AI to QGIS through a socket-based server.
@@ -23,9 +25,9 @@ The system consists of two main components:
 
 ### Prerequisites
 
-- QGIS 3.X (only tested on 3.22)
+- QGIS 3.40 LTR or QGIS 4.x (verified on 4.2.0)
 - Claude desktop
-- Python 3.10 or newer
+- Python 3.12 or newer (required by the MCP server; QGIS 4.x ships its own Python 3.12)
 - uv package manager:
 
 If you're on Mac, please install uv as
@@ -49,7 +51,7 @@ Otherwise installation instructions are on their website: [Install uv](https://d
 Download this repo to your computer. You can clone it with:
 
 ```bash
-git clone git@github.com:jjsantos01/qgis_mcp.git
+git clone git@github.com:daringeric/qgis_mcp_4.X.git
 ```
 
 ### QGIS plugin
@@ -58,9 +60,11 @@ You need to copy the folder [qgis_mcp_plugin](/qgis_mcp_plugin/) and its content
 
 You can get your profile folder in QGIS going to menu `Settings` -> `User profiles` -> `Open active profile folder` Then, go to `Python/plugins` and paste the folder `qgis_mcp_plugin`.
 
-> On a Windows machine the plugins folder is usually located at: `C:\Users\USER\AppData\Roaming\QGIS\QGIS3\profiles\default\python\plugins` 
+> The profile folder is version-specific: **QGIS 4.x** uses `QGIS4`, **QGIS 3.x** uses `QGIS3`. Use the one matching your install (or just use `Settings` -> `User profiles` -> `Open active profile folder`).
 
-and on MacOS: `~/Library/Application\ Support/QGIS/QGIS3/profiles/default/python/plugins`
+> On a Windows machine the plugins folder is usually located at: `C:\Users\USER\AppData\Roaming\QGIS\QGIS4\profiles\default\python\plugins` (QGIS 4.x) or `...\QGIS3\...` (QGIS 3.x)
+
+and on MacOS: `~/Library/Application\ Support/QGIS/QGIS4/profiles/default/python/plugins` (QGIS 4.x) or `.../QGIS3/...` (QGIS 3.x)
 
  Then close QGIS and open it again. Go to the menu option `Plugins` > `Installing and Managing Plugins`, select the `All` tab and search for "QGIS MCP", then mark the QGIS MCP checkbox.
 

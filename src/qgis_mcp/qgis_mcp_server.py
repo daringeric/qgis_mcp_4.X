@@ -4,6 +4,7 @@ QGIS MCP Client - Simple client to connect to the QGIS MCP server
 """
 
 import logging
+import threading
 from contextlib import asynccontextmanager
 import socket
 import json
@@ -19,7 +20,11 @@ class QgisMCPServer:
         self.host = host
         self.port = port
         self.socket = None
-    
+        # FastMCP dispatches sync tool calls on a thread pool, so several
+        # commands can hit this shared connection at once. Serialize each
+        # send/receive round-trip so requests and replies never interleave.
+        self._lock = threading.Lock()
+
     def connect(self):
         """Connect to the QGIS MCP server"""
         try:
@@ -49,38 +54,41 @@ class QgisMCPServer:
             "params": params or {}
         }
 
-        for attempt in range(2):
-            if not self.socket and not self.connect():
-                return None
+        # Hold the lock for the full round-trip so concurrent tool calls can't
+        # interleave their requests/replies on the shared socket.
+        with self._lock:
+            for attempt in range(2):
+                if not self.socket and not self.connect():
+                    return None
 
-            try:
-                # Send the command
-                self.socket.sendall(json.dumps(command).encode('utf-8'))
+                try:
+                    # Send the command
+                    self.socket.sendall(json.dumps(command).encode('utf-8'))
 
-                # Receive the response
-                response_data = b''
-                while True:
-                    chunk = self.socket.recv(4096)
-                    if not chunk:
-                        # Peer closed the socket before a complete reply arrived.
-                        raise ConnectionError("Connection closed by QGIS before a full response")
-                    response_data += chunk
+                    # Receive the response
+                    response_data = b''
+                    while True:
+                        chunk = self.socket.recv(4096)
+                        if not chunk:
+                            # Peer closed the socket before a complete reply arrived.
+                            raise ConnectionError("Connection closed by QGIS before a full response")
+                        response_data += chunk
 
-                    # Try to decode as JSON to see if it's complete
-                    try:
-                        json.loads(response_data.decode('utf-8'))
-                        break  # Valid JSON, we have the full message
-                    except (json.JSONDecodeError, UnicodeDecodeError):
-                        continue  # Incomplete message (or a multibyte char split across recv boundaries) — keep receiving
+                        # Try to decode as JSON to see if it's complete
+                        try:
+                            json.loads(response_data.decode('utf-8'))
+                            break  # Valid JSON, we have the full message
+                        except (json.JSONDecodeError, UnicodeDecodeError):
+                            continue  # Incomplete message (or a multibyte char split across recv boundaries) — keep receiving
 
-                # Parse and return the response
-                return json.loads(response_data.decode('utf-8'))
+                    # Parse and return the response
+                    return json.loads(response_data.decode('utf-8'))
 
-            except Exception as e:
-                # The socket is almost certainly dead; drop it so the next
-                # attempt reconnects to a freshly (re)started QGIS server.
-                logger.warning(f"Command '{command_type}' failed (attempt {attempt + 1}): {str(e)}")
-                self.disconnect()
+                except Exception as e:
+                    # The socket is almost certainly dead; drop it so the next
+                    # attempt reconnects to a freshly (re)started QGIS server.
+                    logger.warning(f"Command '{command_type}' failed (attempt {attempt + 1}): {str(e)}")
+                    self.disconnect()
 
         return None
 
